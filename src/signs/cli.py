@@ -751,7 +751,7 @@ def build_parser() -> argparse.ArgumentParser:
     dtrain.add_argument(
         "--min-size", type=int, default=1100, help="short side photos are scaled to"
     )
-    dtrain.add_argument("--epochs", type=int, default=12)
+    dtrain.add_argument("--epochs", type=int, default=6)
     dtrain.add_argument(
         "--degrade-prob", type=float, default=0.0, help="share of training photos damaged"
     )

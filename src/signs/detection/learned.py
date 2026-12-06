@@ -44,7 +44,7 @@ class DetectorConfig:
 
     min_size: int = 1100  # photos are scaled so their short side is this (800 -> 1100)
     max_size: int = 2000
-    epochs: int = 12
+    epochs: int = 6
     batch_size: int = 2
     lr: float = 0.01
     momentum: float = 0.9

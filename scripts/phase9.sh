@@ -7,7 +7,7 @@ set -euo pipefail
 R=results/phase9
 
 # Fine-tune on GTSDB training photos, once on clean photos and once with half
-# of them damaged. About 3 to 4 hours each on an 8-core laptop CPU.
+# of them damaged. About 3.5 hours each on an 8-core laptop CPU.
 uv run signs detector-train --run runs/detector-seed0
 uv run signs detector-train --run runs/detector_degrade-seed0 --degrade-prob 0.5
 
