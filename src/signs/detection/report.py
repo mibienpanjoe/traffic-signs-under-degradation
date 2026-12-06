@@ -17,8 +17,26 @@ from signs.detection.explore import CATEGORY_COLOURS  # noqa: E402
 
 COLOURS = {"any sign": "#222222", **CATEGORY_COLOURS}
 
+# How each detector is described in the tables: the sentence under the
+# title, then the names of the two box stages.
+CLASSICAL = {
+    "about": "Colour-and-shape proposals, HOG + linear SVM verifier, small CNN classifier.",
+    "found": "proposed",
+    "kept": "kept by the verifier",
+    "cut": "verifier cut",
+}
+LEARNED = {
+    "about": "Faster R-CNN (MobileNetV3-Large FPN) fine-tuned to find signs, small CNN "
+    "classifier. Found: some detector box above the score floor overlaps the sign.",
+    "found": "found by the detector",
+    "kept": "kept at the score cut",
+    "cut": "score cut",
+}
 
-def stage_losses(detections, proposals, boxes, names, score_cut: float) -> list[dict]:
+
+def stage_losses(
+    detections, proposals, boxes, names, score_cut: float, labels: dict = CLASSICAL
+) -> list[dict]:
     """How many true signs survive each stage, for one score cut.
 
     1. proposed: some proposal overlaps the sign (IoU >= 0.5);
@@ -42,8 +60,8 @@ def stage_losses(detections, proposals, boxes, names, score_cut: float) -> list[
                 named += mine[int(overlaps[t].argmax())].class_id == truth.class_id
     rows = [
         ("true signs", signs),
-        ("proposed", proposed),
-        ("kept by the verifier", kept),
+        (labels["found"], proposed),
+        (labels["kept"], kept),
         ("named right", int(named)),
     ]
     return [{"stage": s, "signs": n, "share": round(n / max(signs, 1), 4)} for s, n in rows]
@@ -73,12 +91,13 @@ def pr_figure(detections, boxes, names, path: Path, title: str) -> None:
     plt.close(figure)
 
 
-def markdown(scores: dict, stages: list[dict], side: str, score_cut: float) -> str:
+def markdown(
+    scores: dict, stages: list[dict], side: str, score_cut: float, labels: dict = CLASSICAL
+) -> str:
     lines = [
         f"# Detection on GTSDB {side} photos",
         "",
-        "Colour-and-shape proposals, HOG + linear SVM verifier, small CNN classifier. "
-        "A detection counts when IoU >= 0.5 with a true sign of its category.",
+        f"{labels['about']} A detection counts when IoU >= 0.5 with a true sign of its category.",
         "",
         "| | signs | detections | AP | best F1 | recall at end |",
         "|---|---|---|---|---|---|",
@@ -91,7 +110,7 @@ def markdown(scores: dict, stages: list[dict], side: str, score_cut: float) -> s
         )
     lines += [
         "",
-        f"## Where signs are lost (verifier cut {score_cut:+.3f}, best F1 on validation)",
+        f"## Where signs are lost ({labels['cut']} {score_cut:+.3f}, best F1 on validation)",
         "",
         "| stage | signs | share |",
         "|---|---|---|",
@@ -101,11 +120,20 @@ def markdown(scores: dict, stages: list[dict], side: str, score_cut: float) -> s
     return "\n".join(lines)
 
 
-def write(out: Path, side: str, detections, proposals, boxes, names, score_cut: float) -> dict:
+def write(
+    out: Path,
+    side: str,
+    detections,
+    proposals,
+    boxes,
+    names,
+    score_cut: float,
+    labels: dict = CLASSICAL,
+) -> dict:
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
     scores = metrics.category_scores(detections, boxes, names)
-    stages = stage_losses(detections, proposals, boxes, names, score_cut)
+    stages = stage_losses(detections, proposals, boxes, names, score_cut, labels)
     (out / f"scores_{side}.json").write_text(
         json.dumps(
             {"split": side, "score_cut": score_cut, "categories": scores, "stages": stages},
@@ -113,7 +141,7 @@ def write(out: Path, side: str, detections, proposals, boxes, names, score_cut: 
         )
         + "\n"
     )
-    (out / f"detection_{side}.md").write_text(markdown(scores, stages, side, score_cut))
+    (out / f"detection_{side}.md").write_text(markdown(scores, stages, side, score_cut, labels))
     pr_figure(
         detections,
         boxes,
@@ -169,7 +197,7 @@ def scenes_figure(data_dir, detections, boxes, names, score_cut: float, path: Pa
             )
         axis.set_title(f"{name}: {len(boxes[name])} true sign(s) in white", fontsize=9)
         axis.axis("off")
-    figure.suptitle(f"Detections kept at verifier score >= {score_cut:+.2f}")
+    figure.suptitle(f"Detections kept at score >= {score_cut:+.2f}")
     figure.tight_layout()
     figure.savefig(path, dpi=110)
     plt.close(figure)
