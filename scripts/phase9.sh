@@ -24,3 +24,4 @@ uv run signs detector-degraded --run runs/detector-seed0 \
     --detection-dir "$R/detection" --out "$R/robustness"
 uv run signs detector-degraded --run runs/detector_degrade-seed0 \
     --detection-dir "$R/detection_degrade" --out "$R/robustness_degrade"
+uv run signs detector-compare

@@ -275,6 +275,18 @@ def cmd_detector_degraded(args) -> None:
     print(f"saved {args.out / 'detection_degraded.md'} and the figure next to it")
 
 
+def cmd_detector_compare(args) -> None:
+    from signs.detection import compare
+
+    systems = {}
+    for item in args.systems:
+        label, rest = item.split("=", 1)
+        path, classifier = rest.rsplit(":", 1)
+        systems[label] = compare.load(Path(path), classifier)
+    compare.write(systems, args.out)
+    print(f"saved {args.out / 'comparison.md'} and comparison.png")
+
+
 def cmd_demo_bundle(args) -> None:
     from signs import demo
 
@@ -793,6 +805,25 @@ def build_parser() -> argparse.ArgumentParser:
     ddeg.add_argument("--severities", type=int, nargs="+", default=[1, 3, 5])
     ddeg.add_argument("--threads", type=int, default=8)
     ddeg.set_defaults(func=cmd_detector_degraded)
+
+    dcmp = commands.add_parser(
+        "detector-compare", help="line up classical and learned detectors on damaged photos"
+    )
+    dcmp.add_argument(
+        "--systems",
+        nargs="+",
+        metavar="LABEL=CSV:CLASSIFIER",
+        default=[
+            "Classical + CNN=results/phase7/robustness/detection_degraded.csv:clean CNN",
+            "Learned + CNN=results/phase9/robustness/detection_degraded.csv:clean CNN",
+            "Learned on damage + CNN="
+            "results/phase9/robustness_degrade/detection_degraded.csv:clean CNN",
+            "Learned on damage + CNN on damage="
+            "results/phase9/robustness_degrade/detection_degraded.csv:damage-trained CNN",
+        ],
+    )
+    dcmp.add_argument("--out", type=Path, default=Path("results/phase9"))
+    dcmp.set_defaults(func=cmd_detector_compare)
 
     demo_bundle = commands.add_parser(
         "demo-bundle", help="copy the weights, thresholds and examples the web demo loads"
