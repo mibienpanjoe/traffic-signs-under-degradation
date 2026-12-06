@@ -276,14 +276,18 @@ def train(data_dir: Path, run_dir: Path, config: DetectorConfig, overwrite: bool
             generator=generator,
         )
         model.train()
-        start, losses = time.time(), []
+        start, losses, skipped = time.time(), [], 0
         for images, targets in loader:
             loss = sum(model(list(images), list(targets)).values())
             optimizer.zero_grad()
-            loss.backward()
-            optimizer.step()
+            if torch.isfinite(loss):
+                loss.backward()
+                optimizer.step()
+                losses.append(loss.item())
+            else:
+                # A non-finite loss would put NaN into every weight it reaches.
+                skipped += 1
             scheduler.step()
-            losses.append(loss.item())
         # Photos are read one at a time: 120 of them would hold 400 MB.
         found = [f for n in split["val"] for f in find(model, verify.load_image(data_dir, n), n)]
         ap = any_sign_ap(found, boxes, split["val"])
@@ -291,13 +295,16 @@ def train(data_dir: Path, run_dir: Path, config: DetectorConfig, overwrite: bool
             "epoch": epoch,
             "train_loss": round(float(np.mean(losses)), 4),
             "val_ap_any_sign": round(ap, 4),
+            "skipped_batches": skipped,
             "lr": round(optimizer.param_groups[0]["lr"], 6),
             "seconds": round(time.time() - start, 1),
         }
         history.append(row)
         print(
             f"epoch {epoch}/{config.epochs}: loss {row['train_loss']:.3f}  "
-            f"val AP {ap:.3f}  ({row['seconds']:.0f} s)",
+            f"val AP {ap:.3f}  ({row['seconds']:.0f} s"
+            + (f", {skipped} non-finite batches skipped" if skipped else "")
+            + ")",
             flush=True,
         )
         if ap > best[0]:
