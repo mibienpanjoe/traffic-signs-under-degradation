@@ -757,7 +757,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     dtrain.add_argument("--seed", type=int, default=0)
     dtrain.add_argument("--threads", type=int, default=8)
-    dtrain.add_argument("--workers", type=int, default=2)
+    dtrain.add_argument("--workers", type=int, default=1)
     dtrain.add_argument("--overwrite", action="store_true")
     dtrain.set_defaults(func=cmd_detector_train)
 

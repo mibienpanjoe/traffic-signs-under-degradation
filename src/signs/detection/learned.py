@@ -58,7 +58,7 @@ class DetectorConfig:
     max_detections: int = 100
     seed: int = 0
     threads: int = 8
-    workers: int = 2
+    workers: int = 1
     pretrained: bool = True
 
     @classmethod
@@ -223,7 +223,15 @@ def train(data_dir: Path, run_dir: Path, config: DetectorConfig, overwrite: bool
     if (run_dir / "metrics.json").is_file() and not overwrite:
         raise FileExistsError(f"{run_dir} is a finished run; pass --overwrite to replace it")
     run_dir.mkdir(parents=True, exist_ok=True)
-    (run_dir / "config.json").write_text(json.dumps(asdict(config), indent=2) + "\n")
+    checkpoint = run_dir / "last.pt"
+    saved_config = run_dir / "config.json"
+    resume = (
+        not overwrite
+        and checkpoint.is_file()
+        and saved_config.is_file()
+        and json.loads(saved_config.read_text()) == asdict(config)
+    )
+    saved_config.write_text(json.dumps(asdict(config), indent=2) + "\n")
     # Deterministic kernels are slow or missing for some detection ops; the
     # seeds alone keep runs close on a CPU.
     seed_everything(config.seed, deterministic=False)
@@ -248,9 +256,16 @@ def train(data_dir: Path, run_dir: Path, config: DetectorConfig, overwrite: bool
         return 0.5 * (1 + math.cos(math.pi * progress))
 
     scheduler = torch.optim.lr_scheduler.LambdaLR(optimizer, lr_factor)
-    val_images = {n: verify.load_image(data_dir, n) for n in split["val"]}
-    history, best = [], (-1.0, 0)
-    for epoch in range(1, config.epochs + 1):
+    history, best, first = [], (-1.0, 0), 1
+    if resume:
+        state = torch.load(checkpoint, map_location="cpu", weights_only=False)
+        model.load_state_dict(state["model"])
+        optimizer.load_state_dict(state["optimizer"])
+        scheduler.load_state_dict(state["scheduler"])
+        generator.set_state(state["generator"])
+        history, best, first = state["history"], tuple(state["best"]), state["epoch"] + 1
+        print(f"resuming {run_dir} after epoch {state['epoch']}", flush=True)
+    for epoch in range(first, config.epochs + 1):
         dataset.epoch = epoch
         loader = torch.utils.data.DataLoader(
             dataset,
@@ -269,7 +284,8 @@ def train(data_dir: Path, run_dir: Path, config: DetectorConfig, overwrite: bool
             optimizer.step()
             scheduler.step()
             losses.append(loss.item())
-        found = [f for n, image in val_images.items() for f in find(model, image, n)]
+        # Photos are read one at a time: 120 of them would hold 400 MB.
+        found = [f for n in split["val"] for f in find(model, verify.load_image(data_dir, n), n)]
         ap = any_sign_ap(found, boxes, split["val"])
         row = {
             "epoch": epoch,
@@ -291,6 +307,19 @@ def train(data_dir: Path, run_dir: Path, config: DetectorConfig, overwrite: bool
             writer = csv.DictWriter(handle, fieldnames=list(row))
             writer.writeheader()
             writer.writerows(history)
+        # Everything needed to go on after an interruption, rewritten each epoch.
+        torch.save(
+            {
+                "model": model.state_dict(),
+                "optimizer": optimizer.state_dict(),
+                "scheduler": scheduler.state_dict(),
+                "generator": generator.get_state(),
+                "history": history,
+                "best": list(best),
+                "epoch": epoch,
+            },
+            checkpoint,
+        )
     result = {
         "best_epoch": best[1],
         "val_ap_any_sign": round(best[0], 4),
@@ -300,6 +329,7 @@ def train(data_dir: Path, run_dir: Path, config: DetectorConfig, overwrite: bool
         "minutes": round(sum(r["seconds"] for r in history) / 60, 1),
     }
     (run_dir / "metrics.json").write_text(json.dumps(result, indent=2) + "\n")
+    checkpoint.unlink()
     print(f"best epoch {best[1]}: validation AP {best[0]:.3f}; saved {run_dir / 'model.pt'}")
     return result
 

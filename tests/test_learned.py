@@ -1,3 +1,5 @@
+import contextlib
+
 import numpy as np
 import torch
 from PIL import Image
@@ -69,3 +71,35 @@ def test_stage_table_uses_the_learned_labels():
     stages = [{"stage": "true signs", "signs": 1, "share": 1.0}]
     text = report.markdown({}, stages, "test", 0.5, report.LEARNED)
     assert "Faster R-CNN" in text and "score cut" in text
+
+
+def test_training_resumes_after_an_interruption(tmp_path, monkeypatch):
+    (tmp_path / "images").mkdir()
+    names = [f"{i:05d}.png" for i in range(3)]
+    for name in names:
+        Image.fromarray(np.zeros((48, 64, 3), dtype=np.uint8)).save(tmp_path / "images" / name)
+    boxes = {n: [Box(10, 10, 25, 25, 1)] for n in names}
+    monkeypatch.setattr(learned.gtsdb, "parse_ground_truth", lambda path: boxes)
+    monkeypatch.setattr(
+        learned.gtsdb, "official_split", lambda b: {"train": names[:2], "val": names[2:]}
+    )
+    calls = []
+    real_ap = learned.any_sign_ap
+
+    def failing_ap(*args):
+        calls.append(1)
+        if len(calls) == 2:
+            raise KeyboardInterrupt
+        return real_ap(*args)
+
+    monkeypatch.setattr(learned, "any_sign_ap", failing_ap)
+    config = _tiny_config(epochs=2, warmup_iters=1)
+    run = tmp_path / "run"
+    with contextlib.suppress(KeyboardInterrupt):
+        learned.train(tmp_path, run, config)
+    assert (run / "last.pt").is_file() and not (run / "metrics.json").exists()
+    monkeypatch.setattr(learned, "any_sign_ap", real_ap)
+    learned.train(tmp_path, run, config)
+    with open(run / "history.csv") as handle:
+        assert [line.split(",")[0] for line in handle.read().splitlines()[1:]] == ["1", "2"]
+    assert (run / "metrics.json").is_file() and not (run / "last.pt").exists()
