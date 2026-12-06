@@ -6,11 +6,12 @@ Two tabs share these functions (see app.py):
   optionally undo it with the Phase 5 classical restoration, then let the
   clean-trained and the damage-trained small CNN name it, each with its
   Grad-CAM heatmap.
-- Street photo: damage a whole photo, then run the Phase 7 detector on it
-  and draw what it finds.
+- Street photo: damage a whole photo, then find the signs with the Phase 9
+  learned detector or the Phase 7 classical one, and draw what it finds.
 
 A `Models` folder holds everything the demo loads: the two networks with
-their fitted temperatures, the verifier and the proposer thresholds. It
+their fitted temperatures, the verifier, the proposer thresholds and,
+when bundled, the learned detector. It
 is the layout `signs demo-bundle` writes and the Hugging Face model repo
 holds.
 """
@@ -34,6 +35,9 @@ from signs.detection import verify
 from signs.detection.scene_degrade import degrade_scene
 
 NETWORKS = {"clean": "cnn_scratch-seed0", "adapted": "cnn_degrade-seed0"}
+DETECTOR_RUN = "detector_degrade-seed0"
+DETECTOR_SCORES = Path("results/phase9/detection_degrade/scores_val.json")
+DETECTORS = {"learned": "Learned (Faster R-CNN)", "classical": "Classical (colour + HOG/SVM)"}
 NETWORK_TITLES = {"clean": "Small CNN, clean training", "adapted": "Small CNN, damage training"}
 RUN_FILES = ("config.yaml", "model.pt", "temperature.json")
 CATEGORY_RGB = {
@@ -52,8 +56,10 @@ def bundle(
     proposal_config: Path = Path("results/phase7/proposals/config.json"),
     verifier: Path = Path("runs/phase7/verifier.pkl"),
     detection_scores: Path = Path("results/phase7/detection/scores_val.json"),
+    detector_run: Path | None = None,
+    detector_scores: Path = DETECTOR_SCORES,
 ) -> Path:
-    """Copy what the demo needs into one folder (a few hundred KB)."""
+    """Copy what the demo needs into one folder (about 75 MB with the learned detector)."""
     out = Path(out)
     for key, run in NETWORKS.items():
         (out / key).mkdir(parents=True, exist_ok=True)
@@ -62,7 +68,14 @@ def bundle(
     shutil.copy2(proposal_config, out / "proposals.json")
     shutil.copy2(verifier, out / "verifier.pkl")
     cut = json.loads(Path(detection_scores).read_text())["score_cut"]
-    (out / "detector.json").write_text(json.dumps({"score_cut": cut}, indent=2) + "\n")
+    cuts = {"score_cut": cut}
+    detector_run = Path(detector_run) if detector_run else Path(runs_dir) / DETECTOR_RUN
+    if (detector_run / "model.pt").is_file():
+        (out / "learned").mkdir(exist_ok=True)
+        for name in ("config.json", "model.pt"):
+            shutil.copy2(detector_run / name, out / "learned" / name)
+        cuts["learned_score_cut"] = json.loads(Path(detector_scores).read_text())["score_cut"]
+    (out / "detector.json").write_text(json.dumps(cuts, indent=2) + "\n")
     return out
 
 
@@ -102,6 +115,8 @@ class Models:
     verifier: verify.Verifier
     proposals: object
     score_cut: float
+    learned: object = None  # a learned.LearnedDetector, when the bundle has one
+    learned_score_cut: float | None = None
 
     @staticmethod
     def load(folder: Path) -> Models:
@@ -113,12 +128,24 @@ class Models:
             cam, config, transform, device = load_gradcam(folder / key)
             classifier = verify.Classifier(folder / key)
             networks[key] = (cam, transform, device, classifier)
+        cuts = json.loads((folder / "detector.json").read_text())
+        learned_detector = None
+        if (folder / "learned" / "model.pt").is_file():
+            from signs.detection.learned import LearnedDetector
+
+            learned_detector = LearnedDetector(folder / "learned")
         return Models(
             networks=networks,
             verifier=verify.Verifier.load(folder / "verifier.pkl"),
             proposals=pe.load_config(folder / "proposals.json"),
-            score_cut=json.loads((folder / "detector.json").read_text())["score_cut"],
+            score_cut=cuts["score_cut"],
+            learned=learned_detector,
+            learned_score_cut=cuts.get("learned_score_cut"),
         )
+
+    def detectors(self) -> list[str]:
+        """Detector keys this bundle can run, the best first."""
+        return (["learned"] if self.learned is not None else []) + ["classical"]
 
 
 def degradation_choices() -> list[tuple[str, str]]:
@@ -184,15 +211,30 @@ def damage_scene(image: Image.Image, name: str, severity: int, seed: int = 0) ->
     return degrade_scene(pixels, name, severity, seed)
 
 
-def detect_scene(models: Models, pixels: np.ndarray, network: str = "clean"):
-    """(annotated photo, rows of [class, category, score, probability]) at the demo cut."""
-    proposals = verify.propose(pixels, models.proposals)
+def detect_scene(
+    models: Models, pixels: np.ndarray, network: str = "clean", detector: str = "classical"
+):
+    """(annotated photo, rows of [class, category, score, probability], candidate count).
+
+    Candidates are the colour-and-shape proposals for the classical
+    detector and the boxes above the score floor for the learned one.
+    """
     classifier = models.networks[network][3]
-    found = [
-        d
-        for d in verify.detect(pixels, "photo", proposals, models.verifier, classifier)
-        if d.score >= models.score_cut
-    ]
+    if detector == "learned":
+        from signs.detection import learned
+
+        boxes = models.learned(pixels, "photo")
+        named = learned.name_boxes(pixels, boxes, classifier)
+        found = [d for d in named if d.score >= models.learned_score_cut]
+        candidates = len(boxes)
+    else:
+        proposals = verify.propose(pixels, models.proposals)
+        found = [
+            d
+            for d in verify.detect(pixels, "photo", proposals, models.verifier, classifier)
+            if d.score >= models.score_cut
+        ]
+        candidates = len(proposals)
     picture = Image.fromarray(pixels)
     draw = ImageDraw.Draw(picture)
     font = ImageFont.load_default(size=18)
@@ -207,4 +249,4 @@ def detect_scene(models: Models, pixels: np.ndarray, network: str = "clean"):
         rows.append(
             [CLASS_NAMES[d.class_id], d.category, round(d.score, 2), round(d.probability, 3)]
         )
-    return picture, rows, len(proposals)
+    return picture, rows, candidates
