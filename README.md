@@ -261,7 +261,7 @@ Under damage, share of test signs named right in percent, mean of severities 1, 
 
 ![Share of GTSDB test signs named right against severity, for the classical and the learned detectors](results/phase9/comparison.png)
 
-**The learned detector more than doubles what is named right under damage**: 26.0% → 59.7% on average, AP 0.267 → 0.768. It does not depend on colour, so noise, JPEG and haze no longer erase the signs first: at the strongest haze it still finds 88% of them.
+**The learned detector more than doubles what is named right under damage**: 26.0% → 59.7% on average, AP 0.267 → 0.768. It does not depend on colour, so noise, JPEG and haze no longer erase the signs first: at the strongest haze it still finds 70% of them (88% once trained on damage), where the colour masks proposed 4%.
 
 **Training the detector on damage helps it find, not name**: AP under damage 0.768 → 0.864, most under sensor noise (0.68 → 0.85), JPEG and low light, with clean AP unchanged.
 

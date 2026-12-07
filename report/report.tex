@@ -276,7 +276,7 @@ Learned on damage + CNN on damage & 95.3 & 74.3 & 79.9 & 74.1 & 47.8 & 90.1 & 72
 \label{fig:detcompare}
 \end{figure}
 
-\textbf{Under damage the learned detector more than doubles what is named right} (Table~\ref{tab:detcompare}, Figure~\ref{fig:detcompare}): 26.0\% $\to$ 59.7\% on average, and AP 0.267 $\to$ 0.768. It does not depend on colour, so noise, JPEG and haze no longer erase the signs before anything looks at them: at haze severity 5 it still finds 88\% of signs, where the colour masks found almost none.
+\textbf{Under damage the learned detector more than doubles what is named right} (Table~\ref{tab:detcompare}, Figure~\ref{fig:detcompare}): 26.0\% $\to$ 59.7\% on average, and AP 0.267 $\to$ 0.768. It does not depend on colour, so noise, JPEG and haze no longer erase the signs before anything looks at them: at haze severity 5 it still finds 70\% of signs (88\% once trained on damage), where the colour masks proposed 4\%.
 
 \textbf{Training the detector on damage helps it find signs}, not name them: AP under damage rises from 0.768 to 0.864, most under noise (0.68 $\to$ 0.85), JPEG and low light, at no cost in clean AP. Now that the boxes are found, \textbf{the classifier becomes the weak stage}, and training it on damage too pays far more than it did behind the classical detector: 63.5\% $\to$ 73.8\% named right, and under haze 45.6\% $\to$ 79.8\%. At haze severity 5 the detector keeps 73\% of signs, the clean CNN names 16\% of them right and the damage-trained one 66\%, the gap Section~5 measured on crops. Low light stays the hardest case for every system (48\% at best): there are few photons to find or name a sign with.
 
