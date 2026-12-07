@@ -1,6 +1,6 @@
 # Traffic signs under degradation
 
-A camera sees a street. The program finds the traffic signs in it and answers, for each, the sign's name plus how sure it is. That answer is what a small robot or a driver-assist demo would use to decide "stop", "yield", or "speed limit 50". These notes cover the second half, naming a sign once it is cropped, because that is where the models are trained and compared. Finding the signs in the whole photo first is Phase 7, described in the README.
+A camera sees a street. The program finds the traffic signs in it and answers, for each, the sign's name plus how sure it is. That answer is what a small robot or a driver-assist demo would use to decide "stop", "yield", or "speed limit 50". These notes cover mostly the second half, naming a sign once it is cropped, because that is where the models are trained and compared. Finding the signs in the whole photo first is section 11: a classical detector (Phase 7), then the learned one that replaced it (Phase 9).
 
 The repository root is the project. This file is the study notes. [README.md](README.md) is the short public overview. Read a section here, then run the matching command.
 
@@ -11,10 +11,10 @@ The repository root is the project. This file is the study notes. [README.md](RE
 - A test accuracy, a per-class report, and a confusion matrix.
 - A command that classifies one new image.
 - Scores for every model under eight kinds of image damage, with and without restoration.
-- A detector that finds and names signs in full street photos (GTSDB), with average precision per sign category.
+- A detector that finds and names signs in full street photos (GTSDB), with average precision per sign category: first a classical one, then a learned one that finds 99% of the signs.
 - A web demo of both.
 
-Finding the sign inside a full street photo (object detection) and naming a sign that is already cropped (classification) are different problems. The project solves the second first, on GTSRB crops, then builds the first on top of it, on GTSDB street photos (`src/signs/detection/`, Phase 7 in the README).
+Finding the sign inside a full street photo (object detection) and naming a sign that is already cropped (classification) are different problems. The project solves the second first, on GTSRB crops, then builds the first on top of it, on GTSDB street photos (`src/signs/detection/`, Phases 7 and 9 in the README).
 
 ## Map of the files
 
@@ -36,6 +36,7 @@ Finding the sign inside a full street photo (object detection) and naming a sign
 | `src/signs/evaluate.py` | Score those weights on images the network never trained on |
 | `src/signs/predict.py` | Classify one photo |
 | `src/signs/config.py`, `configs/` | Every setting (image size, learning rate, seed…) in one place |
+| `src/signs/detection/` | Street photos: the classical detector (`proposals.py`, `verify.py`), the learned one (`learned.py`), scoring (`metrics.py`) |
 | `src/signs/cli.py` | The `signs` command that runs each step |
 
 `data/` holds the downloaded images. `runs/<run_name>/` holds the saved weights, the training history, and the test report of one run. Both are listed in `.gitignore`, so they stay on this machine when the code is published. The plots and the accuracy numbers belong in a write-up. The raw files do not.
@@ -310,6 +311,45 @@ By default the temperature and threshold come from clean validation images. `--f
 
 Fits other than `clean` write `calibration_damaged.csv`, `temperature_mixed.json` and so on. `signs calibration-summary ... --fit-on clean damaged mixed held_out --out DIR` writes one folder per fit and a comparison in `DIR/fit_comparison.md` and `.png`.
 
+## 11. Finding signs in a street photo
+
+Everything above starts from a crop, with the sign already cut out. In a street photo (GTSDB, 1360 × 800 px) the sign is 17 to 129 px somewhere in the picture, and must be found first. A detector answers with boxes, each with a score; the classifier then names what is inside each box.
+
+### Scoring a detector
+
+A box is right when it overlaps a true sign enough. The overlap is the **IoU**, intersection over union: the shared area divided by the area of the two boxes together. A box counts as right at IoU ≥ 0.5, and each true sign can be claimed by one box only; a second box on it is a false positive.
+
+Sort all boxes by score, best first. After each box, **precision** is the share of boxes so far that are right, and **recall** the share of true signs found so far. Plotting one against the other gives the precision–recall curve. Its area is the **average precision (AP)**: 1.0 means every sign was found before any wrong box. AP does not depend on choosing a score threshold. The demo still needs one, the **score cut**, chosen where F1 (the balance of precision and recall) is best on the validation photos.
+
+### First attempt: a classical detector (Phase 7)
+
+`proposals.py` looks for patches with sign colours (red, blue, yellow in HSV), cleans them with morphology, and keeps blobs whose outline looks like a disc, a triangle, an octagon or a diamond. `verify.py` scores each blob with HOG + a linear SVM, sign against background. The small CNN names what is kept.
+
+Each stage can be measured on its own, and that is what it showed: the colour proposer missed 31% of the test signs, white signs most of all, and under noise, JPEG or haze it missed most of the rest. The classifier was fine: 214 right of the 218 boxes it got. Only 59% of signs ended up named right (AP 0.614).
+
+### The fix: a learned detector (Phase 9)
+
+`learned.py` replaces the proposer and the verifier with **Faster R-CNN**, a network that finds objects in two steps:
+
+1. A **backbone** (MobileNetV3, the same family as MobileNetV2) turns the photo into feature maps. A **feature pyramid (FPN)** combines maps at several resolutions, so that small and large signs both have a map of the right scale.
+2. A **region proposal network (RPN)** slides over the maps. At each position it tests a few **anchors**, boxes of fixed sizes and shapes, and says for each how likely it holds an object and how to shift it to fit. This is the learned version of the colour proposer.
+3. The best few hundred proposals are cut out of the feature maps (**RoI align**) and a small **head** scores each again, sign or background, and refines its box. This is the learned version of the verifier. **Non-maximum suppression (NMS)** then keeps one box per sign.
+
+The network starts from weights trained on COCO, 80 everyday object classes (**transfer learning**, as in section 5). Its last layer is replaced by two outputs, sign and background, and it is fine-tuned on the 480 training photos. It does not name the sign: the 480 photos hold only 680 signs, 1 to 54 per class, while the classifier learned from 26,640 crops. Photos are scaled up to 1100 px on the short side so the smallest signs reach 23 px, and flipped left–right at random, which is allowed here because a mirrored sign is still a sign (it is not allowed for the classifier: keep left would become keep right).
+
+```bash
+uv run signs detector-train --run runs/detector-seed0                                   # about 2 hours
+uv run signs detector-train --run runs/detector_degrade-seed0 --degrade-prob 0.5       # half the photos damaged
+uv run signs detector-eval --run runs/detector-seed0 --out results/phase9/detection     # AP and stage table
+uv run signs detector-degraded --run runs/detector-seed0 --detection-dir results/phase9/detection \
+    --out results/phase9/robustness                                                     # under damage
+uv run signs detector-compare                                                           # against Phase 7
+```
+
+A stopped `detector-train` resumes from its last finished epoch (`last.pt` in the run folder).
+
+The result: 99% of test signs found, 96% named right, AP 0.982, and under damage 60% named right against 26%. With the detector and the classifier both trained on damage, 74%. Once the signs are found, the classifier is again the stage that damage hurts most, which is why its own damage training (section 9) matters more here than it did behind the classical detector.
+
 ## Commands
 
 From the repository root:
@@ -341,3 +381,8 @@ uv run signs predict path/to/a_sign.jpg --run runs/mobilenet_frozen
 | Transfer learning | Reuse a network trained on a different image task |
 | Frozen weights | Filters we do not update |
 | Confusion matrix | Counts of true class versus predicted class |
+| IoU | Overlap of two boxes: shared area over combined area |
+| AP | Area under the precision–recall curve of a detector; 1.0 is perfect |
+| Anchor | A fixed box size and shape the detector tests at every position |
+| RPN | Region proposal network: the part of Faster R-CNN that proposes boxes |
+| NMS | Non-maximum suppression: keep the best box, drop the ones that overlap it |

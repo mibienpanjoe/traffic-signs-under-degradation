@@ -160,7 +160,25 @@ def _float(row, key):
     return float(row[key])
 
 
-def figure(rows: list[dict], path: Path, classifiers: list[str]) -> None:
+CLASSICAL_INTRO = (
+    "Whole photos damaged, blur sized to a 49 px reference crop (the median sign "
+    "plus the GTSRB border). Verifier cut fixed at the clean validation best-F1 value. "
+)
+LEARNED_INTRO = (
+    "Learned detector (Faster R-CNN, MobileNetV3-Large FPN). Whole photos damaged, blur "
+    "sized to a 49 px reference crop (the median sign plus the GTSRB border). Proposed: "
+    "some detector box above the score floor overlaps the sign; kept: at or above the "
+    "score cut fixed at the clean validation best-F1 value. "
+)
+
+
+def figure(
+    rows: list[dict],
+    path: Path,
+    classifiers: list[str],
+    found: str = "proposed",
+    kept: str = "kept by the verifier",
+) -> None:
     """Share of true signs left after each stage against severity, one panel per degradation."""
     import matplotlib
 
@@ -181,8 +199,8 @@ def figure(rows: list[dict], path: Path, classifiers: list[str]) -> None:
     names = [n for n in DEGRADATIONS if any(r["degradation"] == n for r in rows)]
     figure, axes = plt.subplots(2, 4, figsize=(14, 6.4), sharey=True)
     lines = [
-        (lead, "proposed_share", "proposed", ":", "#1f77b4"),
-        (lead, "kept_share", "kept by the verifier", "-.", "#7f7f7f"),
+        (lead, "proposed_share", found, ":", "#1f77b4"),
+        (lead, "kept_share", kept, "-.", "#7f7f7f"),
         (lead, "named_share", f"named right, {lead}", "-", "#222222"),
     ]
     lines += [
@@ -194,7 +212,7 @@ def figure(rows: list[dict], path: Path, classifiers: list[str]) -> None:
             axis.plot(xs, ys, style, marker="o", markersize=3, color=colour, label=label)
         axis.set_title(DEGRADATIONS[name].title)
         axis.set_xticks(range(0, 6))
-        axis.set_ylim(0, 0.8)
+        axis.set_ylim(0, 1.0)
         axis.grid(alpha=0.3)
     for axis in axes[:, 0]:
         axis.set_ylabel("share of true signs")
@@ -210,14 +228,13 @@ def figure(rows: list[dict], path: Path, classifiers: list[str]) -> None:
     plt.close(figure)
 
 
-def markdown(rows: list[dict], classifiers: list[str]) -> str:
+def markdown(rows: list[dict], classifiers: list[str], intro: str = CLASSICAL_INTRO) -> str:
     lead = classifiers[0]
     lines = [
         "# Detection under damage, GTSDB test photos",
         "",
-        "Whole photos damaged, blur sized to a 49 px reference crop (the median sign "
-        "plus the GTSRB border). Verifier cut fixed at the clean validation best-F1 value. "
-        f"Stage shares use the {lead} classifier; the last column names the same kept boxes "
+        intro
+        + f"Stage shares use the {lead} classifier; the last column names the same kept boxes "
         "with the other one. AP is for any sign (box right, class ignored) and per "
         "category (class decides the category).",
         "",

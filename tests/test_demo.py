@@ -52,5 +52,7 @@ def test_bundle_runs_both_tabs():
     result = demo.explain(models, Image.open("demo_bundle/examples/crop_01.png"))
     assert max(result["clean"]["top"], key=result["clean"]["top"].get) == "Speed limit 30"
     photo = Image.open("demo_bundle/examples/scene_00846.png")
-    picture, rows, n = demo.detect_scene(models, demo.damage_scene(photo, demo.NONE, 0))
-    assert picture.size == photo.size and n >= len(rows) >= 1
+    pixels = demo.damage_scene(photo, demo.NONE, 0)
+    for detector in models.detectors():
+        picture, rows, n = demo.detect_scene(models, pixels, "clean", detector)
+        assert picture.size == photo.size and n >= len(rows) >= 1

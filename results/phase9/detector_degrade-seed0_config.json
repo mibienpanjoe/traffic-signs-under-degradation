@@ -1,0 +1,20 @@
+{
+  "min_size": 1100,
+  "max_size": 2000,
+  "epochs": 6,
+  "batch_size": 2,
+  "lr": 0.01,
+  "momentum": 0.9,
+  "weight_decay": 0.0001,
+  "warmup_iters": 100,
+  "flip": true,
+  "degrade_prob": 0.5,
+  "max_severity": 5,
+  "score_floor": 0.01,
+  "nms_iou": 0.3,
+  "max_detections": 100,
+  "seed": 0,
+  "threads": 8,
+  "workers": 1,
+  "pretrained": true
+}

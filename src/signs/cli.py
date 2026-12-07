@@ -197,6 +197,113 @@ def cmd_detect_degraded(args) -> None:
     print(f"saved {args.out / 'detection_degraded.md'} and the figure next to it")
 
 
+def cmd_detector_train(args) -> None:
+    from signs.detection import learned
+
+    config = learned.DetectorConfig(
+        min_size=args.min_size,
+        epochs=args.epochs,
+        degrade_prob=args.degrade_prob,
+        seed=args.seed,
+        threads=args.threads,
+        workers=args.workers,
+    )
+    learned.train(args.data_dir, args.run, config, overwrite=args.overwrite)
+
+
+def cmd_detector_eval(args) -> None:
+    """Learned detector + classifier on val then test, Phase 7 tables and figures."""
+    import json
+
+    from signs.detection import gtsdb, learned, metrics, report, verify
+
+    boxes = gtsdb.parse_ground_truth(args.data_dir / "gt.txt")
+    split = gtsdb.official_split(boxes)
+    detector = learned.LearnedDetector(args.run, threads=args.threads)
+    classifier = verify.Classifier(args.classifier)
+    cut, timing = None, {}
+    for side in ("val", "test"):
+        detections, found, seconds = learned.detect_split(
+            args.data_dir, split[side], detector, classifier
+        )
+        timing[side] = round(seconds, 3)
+        learned.save_detections(detections, args.run / f"detections_{side}.csv")
+        if cut is None:
+            cut = metrics.category_scores(detections, boxes, split["val"])["any sign"][
+                "best_f1_score_cut"
+            ]
+        scores = report.write(
+            args.out, side, detections, found, boxes, split[side], cut, report.LEARNED
+        )
+        print(
+            f"{side}: "
+            + ", ".join(f"{k} AP {v['average_precision']:.3f}" for k, v in scores.items())
+            + f"  ({seconds:.2f} s per photo)"
+        )
+        if side == "test":
+            busy = sorted(split[side], key=lambda n: -len(boxes[n]))
+            shown = [busy[0], busy[len(busy) // 4], busy[len(busy) // 2], busy[-1]]
+            report.scenes_figure(
+                args.data_dir, detections, boxes, shown, cut, args.out / "scenes_test.png"
+            )
+    (args.out / "timing.json").write_text(
+        json.dumps({"seconds_per_photo": timing, "threads": args.threads}, indent=2) + "\n"
+    )
+    print(f"saved {args.out}")
+
+
+def cmd_detector_degraded(args) -> None:
+    import json
+
+    from signs.data.degradations import DEGRADATIONS
+    from signs.detection import learned, robustness
+
+    cut = json.loads((args.detection_dir / "scores_val.json").read_text())["score_cut"]
+    classifiers = dict(item.split("=", 1) for item in args.classifiers)
+    names = list(DEGRADATIONS) if args.degradations == ["all"] else args.degradations
+    conditions = [("clean", 0)] + [(n, s) for n in names for s in args.severities]
+    args.out.mkdir(parents=True, exist_ok=True)
+    detector = learned.LearnedDetector(args.run, threads=args.threads)
+    rows = learned.run_degraded(
+        args.data_dir, detector, classifiers, cut, conditions, args.out / "detection_degraded.csv"
+    )
+    tags = list(classifiers)
+    robustness.figure(rows, args.out / "detection_degraded.png", tags, "found", "kept at the cut")
+    (args.out / "detection_degraded.md").write_text(
+        robustness.markdown(rows, tags, robustness.LEARNED_INTRO)
+    )
+    print(f"saved {args.out / 'detection_degraded.md'} and the figure next to it")
+
+
+def cmd_detector_compare(args) -> None:
+    from signs.detection import compare
+
+    systems = {}
+    for item in args.systems:
+        label, rest = item.split("=", 1)
+        path, classifier = rest.rsplit(":", 1)
+        systems[label] = compare.load(Path(path), classifier)
+    compare.write(systems, args.out)
+    print(f"saved {args.out / 'comparison.md'} and comparison.png")
+    import shutil
+
+    from signs.detection import learned
+
+    runs = {}
+    for label, run in (
+        ("clean photos", "detector-seed0"),
+        ("half damaged", "detector_degrade-seed0"),
+    ):
+        run_dir = Path("runs") / run
+        if (run_dir / "history.csv").is_file():
+            runs[label] = run_dir
+            for name in ("history.csv", "metrics.json", "config.json"):
+                shutil.copy2(run_dir / name, args.out / f"{run}_{name}")
+    if runs:
+        learned.history_figure(runs, args.out / "training.png")
+        print(f"saved {args.out / 'training.png'} and the runs' histories")
+
+
 def cmd_demo_bundle(args) -> None:
     from signs import demo
 
@@ -664,6 +771,76 @@ def build_parser() -> argparse.ArgumentParser:
         "--proposal-config", type=Path, default=Path("results/phase7/proposals/config.json")
     )
     degraded.set_defaults(func=cmd_detect_degraded)
+
+    dtrain = commands.add_parser(
+        "detector-train", help="fine-tune Faster R-CNN (MobileNetV3) to find signs in GTSDB photos"
+    )
+    dtrain.add_argument("--data-dir", type=Path, default=Path("data/gtsdb"))
+    dtrain.add_argument("--run", type=Path, default=Path("runs/detector-seed0"))
+    dtrain.add_argument(
+        "--min-size", type=int, default=1100, help="short side photos are scaled to"
+    )
+    dtrain.add_argument("--epochs", type=int, default=6)
+    dtrain.add_argument(
+        "--degrade-prob", type=float, default=0.0, help="share of training photos damaged"
+    )
+    dtrain.add_argument("--seed", type=int, default=0)
+    dtrain.add_argument("--threads", type=int, default=8)
+    dtrain.add_argument("--workers", type=int, default=1)
+    dtrain.add_argument("--overwrite", action="store_true")
+    dtrain.set_defaults(func=cmd_detector_train)
+
+    deval = commands.add_parser(
+        "detector-eval", help="the learned detector plus a classifier on GTSDB val and test"
+    )
+    deval.add_argument("--data-dir", type=Path, default=Path("data/gtsdb"))
+    deval.add_argument("--run", type=Path, default=Path("runs/detector-seed0"))
+    deval.add_argument("--classifier", type=Path, default=Path("runs/cnn_scratch-seed0"))
+    deval.add_argument("--out", type=Path, default=Path("results/phase9/detection"))
+    deval.add_argument("--threads", type=int, default=8)
+    deval.set_defaults(func=cmd_detector_eval)
+
+    ddeg = commands.add_parser(
+        "detector-degraded", help="the learned detector on damaged GTSDB test photos"
+    )
+    ddeg.add_argument("--data-dir", type=Path, default=Path("data/gtsdb"))
+    ddeg.add_argument("--run", type=Path, default=Path("runs/detector-seed0"))
+    ddeg.add_argument("--out", type=Path, default=Path("results/phase9/robustness"))
+    ddeg.add_argument(
+        "--detection-dir",
+        type=Path,
+        default=Path("results/phase9/detection"),
+        help="where `signs detector-eval` saved scores_val.json (the score cut)",
+    )
+    ddeg.add_argument(
+        "--classifiers",
+        nargs="+",
+        default=["clean CNN=runs/cnn_scratch-seed0", "damage-trained CNN=runs/cnn_degrade-seed0"],
+        metavar="LABEL=RUN",
+    )
+    ddeg.add_argument("--degradations", nargs="+", default=["all"])
+    ddeg.add_argument("--severities", type=int, nargs="+", default=[1, 3, 5])
+    ddeg.add_argument("--threads", type=int, default=8)
+    ddeg.set_defaults(func=cmd_detector_degraded)
+
+    dcmp = commands.add_parser(
+        "detector-compare", help="line up classical and learned detectors on damaged photos"
+    )
+    dcmp.add_argument(
+        "--systems",
+        nargs="+",
+        metavar="LABEL=CSV:CLASSIFIER",
+        default=[
+            "Classical + CNN=results/phase7/robustness/detection_degraded.csv:clean CNN",
+            "Learned + CNN=results/phase9/robustness/detection_degraded.csv:clean CNN",
+            "Learned on damage + CNN="
+            "results/phase9/robustness_degrade/detection_degraded.csv:clean CNN",
+            "Learned on damage + CNN on damage="
+            "results/phase9/robustness_degrade/detection_degraded.csv:damage-trained CNN",
+        ],
+    )
+    dcmp.add_argument("--out", type=Path, default=Path("results/phase9"))
+    dcmp.set_defaults(func=cmd_detector_compare)
 
     demo_bundle = commands.add_parser(
         "demo-bundle", help="copy the weights, thresholds and examples the web demo loads"

@@ -22,6 +22,7 @@ bash scripts/phase4.sh   # every model under damage            (~4 h)
 bash scripts/phase5.sh   # restore or adapt                    (~8 h)
 bash scripts/phase6.sh   # frequencies, Grad-CAM, calibration  (~4 h)
 bash scripts/phase7.sh   # street photos, clean and damaged    (~3 h, 1.7 GB)
+bash scripts/phase9.sh   # learned detector, clean and damaged (~10 h)
 
 # What the local web demo loads.
 uv run signs demo-bundle

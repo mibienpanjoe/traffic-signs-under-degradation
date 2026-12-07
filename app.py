@@ -51,15 +51,21 @@ def run_crop(image, name, severity, repair):
     )
 
 
-def run_scene(image, name, severity, network):
+def run_scene(image, name, severity, network, detector):
     if image is None:
         raise gr.Error("Upload a street photo or pick an example.")
     pixels = demo.damage_scene(image, name, int(severity))
-    picture, rows, n_proposals = demo.detect_scene(MODELS, pixels, network)
-    note = (
-        f"{n_proposals} colour-and-shape proposals, {len(rows)} kept by the "
-        f"HOG + SVM verifier (score >= {MODELS.score_cut:+.2f})."
-    )
+    picture, rows, candidates = demo.detect_scene(MODELS, pixels, network, detector)
+    if detector == "learned":
+        note = (
+            f"{candidates} boxes from the learned detector, {len(rows)} kept "
+            f"(score >= {MODELS.learned_score_cut:.2f})."
+        )
+    else:
+        note = (
+            f"{candidates} colour-and-shape proposals, {len(rows)} kept by the "
+            f"HOG + SVM verifier (score >= {MODELS.score_cut:+.2f})."
+        )
     return picture, rows, note
 
 
@@ -107,6 +113,11 @@ with gr.Blocks(title="Traffic signs under degradation") as app:
                     demo.degradation_choices(), value=demo.NONE, label="Degradation"
                 )
                 scene_severity = gr.Slider(0, 5, value=0, step=1, label="Severity")
+                scene_detector = gr.Radio(
+                    [(demo.DETECTORS[k], k) for k in MODELS.detectors()],
+                    value=MODELS.detectors()[0],
+                    label="Detector",
+                )
                 scene_net = gr.Radio(
                     [(demo.NETWORK_TITLES[k], k) for k in demo.NETWORKS],
                     value="clean",
@@ -118,12 +129,12 @@ with gr.Blocks(title="Traffic signs under degradation") as app:
                 scene_out = gr.Image(label="Detections")
                 scene_note = gr.Markdown()
                 scene_rows = gr.Dataframe(
-                    headers=["sign", "category", "verifier score", "probability"],
+                    headers=["sign", "category", "detector score", "probability"],
                     label="Signs found",
                 )
         scene_go.click(
             run_scene,
-            [scene_in, scene_damage, scene_severity, scene_net],
+            [scene_in, scene_damage, scene_severity, scene_net, scene_detector],
             [scene_out, scene_rows, scene_note],
         )
 

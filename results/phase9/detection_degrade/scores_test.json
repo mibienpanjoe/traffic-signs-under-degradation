@@ -1,0 +1,68 @@
+{
+  "split": "test",
+  "score_cut": 0.7152,
+  "categories": {
+    "any sign": {
+      "signs": 361,
+      "detections": 855,
+      "average_precision": 0.9817,
+      "max_recall": 0.9972,
+      "best_f1": 0.9394,
+      "best_f1_score_cut": 0.7823
+    },
+    "prohibitory": {
+      "signs": 161,
+      "detections": 258,
+      "average_precision": 0.996,
+      "max_recall": 1.0,
+      "best_f1": 0.9785,
+      "best_f1_score_cut": 0.8
+    },
+    "danger": {
+      "signs": 63,
+      "detections": 123,
+      "average_precision": 0.9762,
+      "max_recall": 0.9841,
+      "best_f1": 0.9587,
+      "best_f1_score_cut": 0.8579
+    },
+    "mandatory": {
+      "signs": 49,
+      "detections": 165,
+      "average_precision": 0.8831,
+      "max_recall": 1.0,
+      "best_f1": 0.8119,
+      "best_f1_score_cut": 0.736
+    },
+    "other": {
+      "signs": 88,
+      "detections": 309,
+      "average_precision": 0.9827,
+      "max_recall": 1.0,
+      "best_f1": 0.9399,
+      "best_f1_score_cut": 0.7412
+    }
+  },
+  "stages": [
+    {
+      "stage": "true signs",
+      "signs": 361,
+      "share": 1.0
+    },
+    {
+      "stage": "found by the detector",
+      "signs": 360,
+      "share": 0.9972
+    },
+    {
+      "stage": "kept at the score cut",
+      "signs": 344,
+      "share": 0.9529
+    },
+    {
+      "stage": "named right",
+      "signs": 341,
+      "share": 0.9446
+    }
+  ]
+}
