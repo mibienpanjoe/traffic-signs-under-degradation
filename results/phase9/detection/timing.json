@@ -1,0 +1,7 @@
+{
+  "seconds_per_photo": {
+    "val": 1.021,
+    "test": 1.03
+  },
+  "threads": 8
+}

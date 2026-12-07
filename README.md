@@ -2,7 +2,7 @@
 
 <p align="center"><strong>Find and name traffic signs in street photos, then measure what blur, noise, low light, JPEG and haze break.</strong></p>
 
-<p align="center">Classical detection and small CNNs on GTSDB and GTSRB, with restoration, damage training, calibration and Grad-CAM. CPU only.</p>
+<p align="center">A learned detector and small CNNs on GTSDB and GTSRB, with restoration, damage training, calibration and Grad-CAM. CPU only.</p>
 
 <p align="center">
   <a href="report/report.pdf">Report (PDF)</a> · <a href="#web-demo">Demo</a> · <a href="#setup">Setup</a> · <a href="MODEL_CARD.md">Model card</a> · <a href="GUIDE.md">Study notes</a>
@@ -13,7 +13,7 @@
 </p>
 
 <p align="center">
-  <img alt="The local web demo finds and names two 50 km/h signs in a GTSDB street photo" src="docs/screenshots/demo_street_photo.png" width="820">
+  <img alt="The local web demo: the learned detector finds two 50 km/h signs in a GTSDB street photo and the small CNN names them" src="docs/screenshots/demo_street_photo.png" width="820">
 </p>
 
 A camera on a car or a small robot sees a street. This project finds the traffic signs in the photo, names each one, and says how sure it is: the label a driver-assist demo turns into an action (stop, yield, a speed limit). Then it asks what happens when the picture is bad: blurred, noisy, dark, overexposed, low-resolution, JPEG-compressed or hazy.
@@ -26,18 +26,18 @@ All on the official test sets; three seeds where a ± or a mean is given. Each l
 - **Clean accuracy does not rank robustness.** Two networks tied at 95% clean differ by 32 points under dust haze; HOG + linear SVM, weaker clean (91.2%), is on par with the best under damage: 65.6% against 64.6% for MobileNetV2 at 128 px, single runs ([under degradation](#under-degradation)).
 - **Training on damage beats restoring the image** on the damage types it was trained on: 76.7% against 60.6% (63.8% with classical restoration given the exact damage), for 0.8 points clean. Left out of training, blur and noise keep part of the gain and haze keeps none. Restoration only pays where it inverts the physics, and PSNR gain barely predicts accuracy gain (Spearman ρ = 0.16) ([restore or adapt](#restore-or-adapt)).
 - **Confidence fitted on clean images is unsafe under damage**: at a 1% risk target the small CNN is wrong on 25.9% of the damaged images it answers. Fitting on mixed clean and damaged images cuts that to 7.5%, even for damage left out of the fit ([when to trust them](#what-the-models-see-and-when-to-trust-them)).
-- **In street photos, finding the sign fails first.** The classical detector reaches AP 0.614 on GTSDB; the classifier loses 4 of 218 boxes it gets, while at the mildest noise, JPEG or haze the share of signs named right falls from 59% to 25–34%, mostly because the colour proposer no longer finds them ([finding signs](#finding-signs-in-street-photos)).
+- **In street photos, finding the sign failed first, and a learned detector fixes it.** Our first, classical detector (colour proposals, HOG + SVM verifier) reached AP 0.614 on GTSDB and named 59% of test signs right: its colour proposer missed 31% of signs, and most of them under noise, JPEG or haze, while the classifier lost 4 of the 218 boxes it got. A class-agnostic Faster R-CNN in place of proposer and verifier, same classifier behind it, reaches AP 0.982 and names 96% right; under damage, 26% → 60%, and 74% with the detector and the classifier both trained on damage ([finding signs](#finding-signs-in-street-photos)).
 - **Random frame splits lie by 18 points**: GTSRB frames come in tracks of 30, so validation must hold out whole tracks ([validation split](#validation-split)).
 
-The full write-up is the 7-page [technical report](report/report.pdf), built from [report/report.tex](report/report.tex); CI compiles the source on every change and keeps the PDF as a run artifact, and the committed copy is refreshed by hand.
+The full write-up is the 8-page [technical report](report/report.pdf), built from [report/report.tex](report/report.tex); CI compiles the source on every change and keeps the PDF as a run artifact, and the committed copy is refreshed by hand.
 
 ## What is in it
 
 - **Naming a sign** (GTSRB, 43 classes, signs already cropped): MobileNetV2 pretrained on ImageNet, frozen or fine-tuned; a small network trained from scratch; and HOG features with a linear SVM. Then their accuracy and calibration under eight kinds of damage, whether classical restoration or training on damage helps more, what the networks look at, and when to trust them.
-- **Finding signs in a street photo** (GTSDB, 900 photos of 1360 × 800 px): a classical detector (colour and shape proposals, a HOG + SVM verifier) feeding the best classifier, scored by average precision per sign category, clean and damaged, stage by stage.
+- **Finding signs in a street photo** (GTSDB, 900 photos of 1360 × 800 px): first a classical detector (colour and shape proposals, a HOG + SVM verifier), then a learned one (Faster R-CNN, MobileNetV3) that replaced it, each feeding the best classifier, scored by average precision per sign category, clean and damaged, stage by stage.
 - **A local web demo** puts both together: damage a sign or a street photo and watch each model answer. Its weights are on Hugging Face, so it runs without training ([web demo](#web-demo)).
 
-Every result reruns with one script, [`scripts/run_all.sh`](scripts/run_all.sh) (about 30 hours on a laptop CPU). The study notes, with the libraries and the training concepts, are in [GUIDE.md](GUIDE.md).
+Every result reruns with one script, [`scripts/run_all.sh`](scripts/run_all.sh) (about 40 hours on a laptop CPU). The study notes, with the libraries and the training concepts, are in [GUIDE.md](GUIDE.md).
 
 ## Results
 
@@ -213,6 +213,10 @@ The small CNN looks at the inside of the sign and, on speed limits, mostly at th
 
 Everything above starts from a crop with the sign already found. Phase 7 finds it first, in the 900 street photos of the German Traffic Sign Detection Benchmark (GTSDB, 1360 × 800 px, signs 17 to 129 px). Photos 0–599 train and 600–899 test, as in the benchmark; validation takes whole blocks of 20 consecutive training photos, since 7% of neighbouring photos show nearly the same place, and draws blocks so validation has its share of photos without signs ([split and sizes](results/phase7/gtsdb/summary.md)).
 
+We built a classical detector first, so that each stage could be measured on its own, then replaced the stages that failed.
+
+#### First attempt: a classical detector, and where it loses signs
+
 The detector is classical up to the last step:
 
 1. **Proposals** from colour, morphology and shape: HSV masks for sign red, blue and yellow, closing and hole filling, then each blob's convex hull compared with a disc, triangles, an octagon and a diamond. Thresholds grid-searched on training photos: 72 boxes per photo, and 66% of training signs (72% of validation) overlapped by one at IoU ≥ 0.5 ([recall by category and size](results/phase7/proposals/recall.md)).
@@ -231,6 +235,38 @@ The detector is classical up to the last step:
 
 **Under damage, the detector breaks long before the classifier would.** Whole test photos get the Phase 4 degradations, with blur sized to a 49 px reference crop so a median sign gets the same damage as a GTSRB crop at that severity. At severity 1, sensor noise, JPEG and dust haze already cut the signs named right from 59% to 33%, 34% and 25%, keeping 42–57% of the clean count, while the same damage on crops keeps 75–89% of the small CNN's accuracy. Noise and JPEG's colour subsampling scatter the colour masks; haze washes out the saturation the masks rely on. Overexposure is the exception: 48% are still named right at severity 5. The classifier trained on damage, given the same boxes, adds at most 4 points (defocus severity 3, 28.5% → 32.7%), since few of the lost signs ever reach it ([stages under each degradation](results/phase7/robustness/detection_degraded.png); every number: [`results/phase7/robustness/detection_degraded.md`](results/phase7/robustness/detection_degraded.md)).
 
+#### The fix: a learned detector
+
+The classifier was not the problem; finding the sign was. Phase 9 replaces the proposer and the verifier, and only them, with one network: Faster R-CNN with a MobileNetV3-Large FPN backbone (torchvision), pretrained on COCO and fine-tuned on the 480 training photos to find *a sign*, whatever its class. The small CNN still names each box: the 480 training photos hold 680 signs, 1 to 54 per class, while GTSRB gives the classifier 26,640 crops. Photos are scaled to 1100 px on the short side so the smallest signs reach 23 px, flipped at random (a mirrored sign is still a sign), and trained for 6 epochs, about 2 hours on 8 CPU cores, keeping the epoch with the best validation AP. A second detector sees half its training photos damaged at random. Single runs.
+
+| GTSDB test, 300 photos | Classical | Learned | Learned, trained on damage |
+|---|---|---|---|
+| signs found | 68.7% | 99.2% | 99.7% |
+| kept at the score cut | 60.4% | 97.0% | 95.3% |
+| **named right** | 59.3% | **96.1%** | 94.5% |
+| AP, any sign | 0.614 | **0.982** | **0.982** |
+| AP prohibitory / danger / mandatory / other | 0.746 / 0.700 / 0.579 / 0.315 | 0.998 / 0.961 / 0.952 / 0.973 | 0.996 / 0.976 / 0.883 / 0.983 |
+| seconds per photo, 8 threads | 1.7 | 1.0 | 1.0 |
+
+**On clean photos the bottleneck is gone.** The detector finds 358 of the 361 test signs, against 248 proposed by the colour masks. White end-of signs, which no colour threshold found, go from AP 0.315 to 0.973. The cost is size: 18.9 million parameters (76 MB) against a few hundred kilobytes, though it is still faster per photo ([stage tables](results/phase9/detection/detection_test.md), [damage-trained](results/phase9/detection_degrade/detection_test.md), [detections on test photos](results/phase9/detection/scenes_test.png), [validation AP per epoch](results/phase9/training.png)).
+
+Under damage, share of test signs named right in percent, mean of severities 1, 3 and 5:
+
+| Detector + classifier | Clean | Motion blur | Defocus blur | Sensor noise | Low light | Overexposure | Low resolution | JPEG | Dust haze | Mean degraded | AP, mean degraded |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| Classical + CNN | 59.3 | 29.5 | 31.2 | 23.0 | 11.5 | 53.6 | 29.3 | 20.6 | 9.3 | 26.0 | 0.267 |
+| Learned + CNN | 96.1 | 64.2 | 66.1 | 57.5 | 35.0 | 90.4 | 60.6 | 57.6 | 46.0 | 59.7 | 0.768 |
+| Learned on damage + CNN | 94.5 | 66.4 | 66.1 | 66.8 | 42.6 | 89.0 | 65.3 | 66.0 | 45.6 | 63.5 | 0.864 |
+| Learned on damage + CNN on damage | 95.3 | 74.3 | 79.9 | 74.1 | 47.8 | 90.1 | 72.8 | 71.3 | 79.8 | **73.8** | 0.864 |
+
+![Share of GTSDB test signs named right against severity, for the classical and the learned detectors](results/phase9/comparison.png)
+
+**The learned detector more than doubles what is named right under damage**: 26.0% → 59.7% on average, AP 0.267 → 0.768. It does not depend on colour, so noise, JPEG and haze no longer erase the signs first: at the strongest haze it still finds 88% of them.
+
+**Training the detector on damage helps it find, not name**: AP under damage 0.768 → 0.864, most under sensor noise (0.68 → 0.85), JPEG and low light, with clean AP unchanged.
+
+**With the signs found, the classifier is the weak stage again**, and its own damage training now pays: 63.5% → 73.8% named right, and under haze 45.6% → 79.8%. At the strongest haze the detector keeps 73% of signs; the clean CNN names 16% right and the damage-trained one 66%. Behind the classical detector the same classifier added at most 4 points. Low light stays the hardest case (48% at best). Every number: [`results/phase9/comparison.md`](results/phase9/comparison.md).
+
 Reproduce (or run everything at once with `bash scripts/run_all.sh`):
 
 ```bash
@@ -239,6 +275,7 @@ bash scripts/phase4.sh   # about 4 hours
 bash scripts/phase5.sh   # about 8 hours
 bash scripts/phase6.sh   # about 4 hours
 bash scripts/phase7.sh   # about 3 hours, downloads 1.7 GB
+bash scripts/phase9.sh   # about 9 hours: two learned detectors, clean and damaged
 uv run signs tracks --out results/track_structure.json
 uv run signs experiment --config configs/mobilenet_frozen.yaml --seeds 0 1 2
 uv run signs experiment --config configs/mobilenet_frozen_random_split.yaml --seeds 0 1 2
@@ -250,7 +287,7 @@ uv run signs table results/mobilenet_frozen.json results/mobilenet_frozen_random
 
 | Path | Role |
 |---|---|
-| `src/signs/cli.py` | The `signs` command: `download`, `explore`, `tracks`, `train`, `eval`, `predict`, `experiment`, `table`, `hog-figure`, `profile`, `curves`, `degrade`, `benchmark`, `robustness`, `restoration-quality`, `restoration-gain`, `frequency`, `frequency-summary`, `gradcam`, `calibrate`, `calibration-summary`, `gtsdb-download`, `gtsdb-explore`, `proposals`, `verify`, `detect`, `detect-degraded`, `demo-bundle` |
+| `src/signs/cli.py` | The `signs` command: `download`, `explore`, `tracks`, `train`, `eval`, `predict`, `experiment`, `table`, `hog-figure`, `profile`, `curves`, `degrade`, `benchmark`, `robustness`, `restoration-quality`, `restoration-gain`, `frequency`, `frequency-summary`, `gradcam`, `calibrate`, `calibration-summary`, `gtsdb-download`, `gtsdb-explore`, `proposals`, `verify`, `detect`, `detect-degraded`, `detector-train`, `detector-eval`, `detector-degraded`, `detector-compare`, `demo-bundle` |
 | `src/signs/config.py` | One config object, read from YAML, with `--set key=value` overrides |
 | `src/signs/data/` | Download, load, split, augment, degrade, restore, and batch the photos |
 | `src/signs/models/` | MobileNetV2, a small CNN, and HOG features with a linear SVM, built from their config name |
@@ -261,7 +298,7 @@ uv run signs table results/mobilenet_frozen.json results/mobilenet_frozen_random
 | `src/signs/analysis/frequency.py` | Scores on low- and high-pass filtered images: which frequencies a model relies on |
 | `src/signs/analysis/gradcam.py` | Grad-CAM heatmaps, and how far they move when the image is degraded |
 | `src/signs/analysis/calibration.py` | Temperature scaling, reliability bins, risk–coverage curves and an abstention threshold |
-| `src/signs/detection/` | GTSDB street photos: split, colour-and-shape proposals, HOG + SVM verifier, AP per category, damaged photos |
+| `src/signs/detection/` | GTSDB street photos: split, colour-and-shape proposals, HOG + SVM verifier, the learned detector (`learned.py`), AP per category, damaged photos |
 | `src/signs/demo.py`, `app.py` | The web demo: its steps as plain functions, and the Gradio page around them |
 | `src/signs/predict.py` | Classify one image |
 | `src/signs/runs.py` | Where a run writes its files, and how a trained run is loaded back |
@@ -335,15 +372,15 @@ There is no GPU requirement. Five epochs on a CPU is the intended first run.
 
 ```bash
 uv sync --extra demo
-uv run signs demo-bundle            # copies the two small CNNs, the verifier and examples
+uv run signs demo-bundle            # copies the two small CNNs, both detectors and examples
 uv run --extra demo python app.py   # http://127.0.0.1:7860
 ```
 
-Two tabs. **Sign crop**: damage a sign, optionally restore it with the classical method, and see what the clean-trained and the damage-trained small CNN answer, with calibrated probabilities and Grad-CAM. **Street photo**: damage a whole photo and run the Phase 7 detector on it. `signs demo-bundle` needs the runs of `scripts/phase3.sh`, `phase5.sh`, `phase6.sh` and `phase7.sh`.
+Two tabs. **Sign crop**: damage a sign, optionally restore it with the classical method, and see what the clean-trained and the damage-trained small CNN answer, with calibrated probabilities and Grad-CAM. **Street photo**: damage a whole photo and find the signs with the learned detector (trained on damage) or the classical one. `signs demo-bundle` needs the runs of `scripts/phase3.sh`, `phase5.sh`, `phase6.sh`, `phase7.sh` and `phase9.sh`.
 
 ![Sign crop tab: a stop sign under motion blur at severity 3, restored, then named by both small CNNs with Grad-CAM](docs/screenshots/demo_sign_crop.png)
 
-![Street photo tab: the detector finds and names two 50 km/h signs in a GTSDB test photo](docs/screenshots/demo_street_photo.png)
+![Street photo tab: the learned detector finds two 50 km/h signs in a GTSDB test photo, the small CNN names them](docs/screenshots/demo_street_photo.png)
 
 Without training anything, take the weights from the Hugging Face model repo [`mjoez26/traffic-signs-under-damage`](https://huggingface.co/mjoez26/traffic-signs-under-damage):
 

@@ -56,8 +56,9 @@ models:
 Damage a German traffic sign, or a whole street photo, with blur, noise, low
 light, overexposure, low resolution, JPEG or dust haze; then see what a
 small CNN trained on clean signs and one trained on damaged signs make of it,
-with Grad-CAM, and what a classical detector (colour and shape proposals,
-HOG + linear SVM verifier) finds in the street.
+with Grad-CAM, and what a learned detector (Faster R-CNN) or the first,
+classical one (colour and shape proposals, HOG + linear SVM verifier) finds
+in the street.
 
 Code and results: {code}
 
@@ -88,10 +89,18 @@ repository, run locally) loads:
   for `clean/`, on the eight damage types and five severities it was trained
   on. With one family left out of training, blur and noise keep part of the
   gain and dust haze keeps none.
-- `verifier.pkl`: HOG + linear SVM, sign against background, trained on
-  GTSDB training photos. A pickle: load only if you trust this repo.
-- `proposals.json`: colour and shape thresholds of the proposer.
-- `detector.json`: verifier score cut, best F1 on GTSDB validation photos.
+- `learned/`: the sign detector, Faster R-CNN with a MobileNetV3-Large FPN
+  backbone (torchvision), COCO weights fine-tuned on the 480 GTSDB training
+  photos to find signs (sign or background), half of them damaged at random.
+  The small CNNs name the boxes. On the 300 GTSDB test photos: AP 0.982 for
+  any sign, 95.3% of signs named right with `adapted/`, and 73.8% on average
+  under the eight damage types at severities 1, 3 and 5 (single run).
+- `verifier.pkl`, `proposals.json`: the first, classical detector (colour and
+  shape proposals, HOG + linear SVM verifier; AP 0.614, 59.3% of signs named
+  right), kept for comparison. `verifier.pkl` is a pickle: load it only if
+  you trust this repo.
+- `detector.json`: score cuts of both detectors, best F1 on GTSDB
+  validation photos.
 
 Technical report: {code}/blob/main/report/report.pdf
 

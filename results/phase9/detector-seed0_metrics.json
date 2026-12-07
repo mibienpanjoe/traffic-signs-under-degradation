@@ -1,0 +1,8 @@
+{
+  "best_epoch": 6,
+  "val_ap_any_sign": 0.9777,
+  "train_photos": 480,
+  "val_photos": 120,
+  "parameters": 18930229,
+  "minutes": 118.4
+}

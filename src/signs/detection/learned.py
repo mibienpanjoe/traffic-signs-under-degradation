@@ -8,8 +8,8 @@ FPN backbone (torchvision), pretrained on COCO, fine-tuned on the GTSDB
 training photos to find "a sign", whatever its class.
 
 It only finds signs. Naming stays with the Phase 3 small CNN, which got
-214 of the 218 boxes it was given right: 600 training photos hold too
-few signs per class (a few dozen at most, none for some) to learn 43
+214 of the 218 boxes it was given right: the 480 training photos hold
+680 signs, 1 to 54 per class and none for one class, too few to learn 43
 classes inside the detector, while GTSRB has 26,640 crops for that.
 
 GTSDB boxes have inclusive bounds; torchvision boxes are continuous, so

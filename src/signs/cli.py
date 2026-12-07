@@ -285,6 +285,23 @@ def cmd_detector_compare(args) -> None:
         systems[label] = compare.load(Path(path), classifier)
     compare.write(systems, args.out)
     print(f"saved {args.out / 'comparison.md'} and comparison.png")
+    import shutil
+
+    from signs.detection import learned
+
+    runs = {}
+    for label, run in (
+        ("clean photos", "detector-seed0"),
+        ("half damaged", "detector_degrade-seed0"),
+    ):
+        run_dir = Path("runs") / run
+        if (run_dir / "history.csv").is_file():
+            runs[label] = run_dir
+            for name in ("history.csv", "metrics.json", "config.json"):
+                shutil.copy2(run_dir / name, args.out / f"{run}_{name}")
+    if runs:
+        learned.history_figure(runs, args.out / "training.png")
+        print(f"saved {args.out / 'training.png'} and the runs' histories")
 
 
 def cmd_demo_bundle(args) -> None:
